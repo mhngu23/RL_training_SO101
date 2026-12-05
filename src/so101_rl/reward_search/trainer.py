@@ -96,6 +96,10 @@ class GrpoTrainer:
             "VERL_FILE_LOGGER_PATH": str(spec.run_dir / "metrics.jsonl"),
             **self.extra_env,
         }
+        # Slurm steps also export ROCR_VISIBLE_DEVICES, and verl refuses to start when it is set next to
+        # CUDA_VISIBLE_DEVICES.
+        for var in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+            env.pop(var, None)
         cmd = [
             "bash",
             str(REPO_DIR / "scripts" / "train_grpo.sh"),
