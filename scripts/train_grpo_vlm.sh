@@ -22,6 +22,8 @@ export MAX_TOKEN_LEN_PER_GPU=${MAX_TOKEN_LEN_PER_GPU:-16384}
 #   mm cache only costs memory.
 # mm_encoder_attn_backend=TORCH_SDPA: vLLM's bundled FA2 kernel (used for the ViT) ships for sm90 only as
 #   CUDA 12.8 PTX, which the CUDA 12.7 driver cannot JIT ("PTX was compiled with an unsupported toolchain").
-export EXTRA_OVERRIDES=${EXTRA_OVERRIDES:-"+actor_rollout_ref.rollout.engine_kwargs.vllm.mm_processor_cache_gb=0 +actor_rollout_ref.rollout.engine_kwargs.vllm.mm_encoder_attn_backend=TORCH_SDPA"}
+export EXTRA_OVERRIDES=${EXTRA_OVERRIDES:-"+actor_rollout_ref.rollout.engine_kwargs.vllm.mm_processor_cache_gb=0 +actor_rollout_ref.rollout.engine_kwargs.vllm.mm_encoder_attn_backend=TORCH_SDPA +actor_rollout_ref.rollout.engine_kwargs.vllm.limit_mm_per_prompt={image:22,video:0}"}
+# Images only (up to 21 frames per episode): stops vLLM profiling and reserving memory for videos.
+export ROLLOUT_GPU_MEM_UTIL=${ROLLOUT_GPU_MEM_UTIL:-0.6}
 
 exec bash "$REPO_DIR/scripts/train_grpo.sh" "$@"
