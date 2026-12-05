@@ -16,6 +16,49 @@ dataset row (task, seed) ──► SO101AgentLoop ──► vLLM generates <tool
                                    └──────────── SO101Env (MuJoCo) ──► final reward_score
 ```
 
+## Branches
+
+Each line of work lives on its own branch. All three share the simulator, the tasks and the
+training launcher on `main`, and change one thing.
+
+| branch | what changes | status |
+|---|---|---|
+| [`main`](https://github.com/mhngu23/RL_training_SO101/tree/main) | baseline: text state in, tool calls out, hand-written reward | Qwen2.5-1.5B after 60 GRPO steps: reach 100%, lift 59%, place 53% on held-out episodes ([model](https://huggingface.co/hoang-khora/so101-qwen2.5-1.5b-grpo)) |
+| [`llm-reward-search`](https://github.com/mhngu23/RL_training_SO101/tree/llm-reward-search) | **the reward**: Claude writes it | preliminary: reach learned faster than with the hand-written reward; lift and place not learned yet |
+| [`vlm`](https://github.com/mhngu23/RL_training_SO101/tree/vlm) | **the input**: the policy also sees camera images | training set up, no results yet |
+
+### `llm-reward-search`: rewards written by Claude
+
+The reward on `main` is hand-tuned shaping. This branch tests whether Claude can write better
+per-task rewards, in the style of Eureka. An outer loop (`scripts/reward_search.py`):
+
+1. Claude writes 4 reward candidates per task.
+2. A free offline pre-screen rejects candidates that crash, leave their range, or fail to rank
+   scripted-expert > half-done > random episodes.
+3. The best 2 train short (30-step) GRPO runs with the unchanged `main` launcher.
+4. Claude watches keyframes of the failed episodes and writes a diagnosis for the next round.
+
+The hand-written success check stays the referee, so all rewards are compared on success rate,
+never on reward value. Claude runs headless through Claude Code (Haiku 5.5 by default, about
+$0.01 per task per round), or through the API with a key.
+
+**Preliminary results** (one seed per arm, round 1, same config as the baseline):
+- **Reach:** with the Claude-written reward, the policy hits 90% training success at step 7
+  instead of step 11, and mean success over steps 1–10 doubles (0.52 vs 0.26).
+- **Lift and place:** not learned yet. The round-1 lift reward paid almost nothing for grasping,
+  so the policy learned to hover above the cube. The diagnosis feeds this back for rounds 2–3.
+
+See the branch README for how to run it and the full results.
+
+### `vlm`: camera images as input
+
+On `main` the policy reads object positions as text, so a real robot would need a separate
+perception system to supply them. On this branch a vision-language model
+(`Qwen/Qwen3-VL-2B-Instruct`) also gets a 320×256 camera frame (about 80 image tokens), both in
+the opening prompt and after every action, alongside the same text state. Run it with
+`scripts/train_grpo_vlm.sh`. The image-only variant (pixels, no coordinates) is the next step
+and is described in that branch's README.
+
 ## Tasks
 
 | task    | goal                                                    | scripted expert |
