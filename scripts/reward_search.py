@@ -47,6 +47,7 @@ def main() -> None:
     p.add_argument("--gpus", default="0", help="comma-separated; one concurrent short run per GPU")
     p.add_argument("--ref-seeds", type=int, default=6, help="pre-screen reference episodes per task and group")
     p.add_argument("--backend", choices=["claude-code", "api"], default="claude-code")
+    p.add_argument("--no-wandb", action="store_true", help="short runs log to console + metrics.jsonl only")
     p.add_argument("--writer-model", default=WRITER_MODEL)
     p.add_argument("--analyst-model", default=ANALYST_MODEL)
     p.add_argument("--pause-between-rounds", action="store_true", help="wait for Enter after each round (edit diagnosis.json meanwhile)")
@@ -74,7 +75,8 @@ def main() -> None:
         writer=ClaudeWriter(instructions, make_backend(args.backend, args.writer_model, "high")),
         analyst=ClaudeAnalyst(make_backend(args.backend, args.analyst_model, "medium")),
         trainer=GrpoTrainer(
-            args.data_dir.resolve(), args.steps, args.gpus.split(","), args.test_freq, overrides, {"ACTOR_LR": args.actor_lr}
+            args.data_dir.resolve(), args.steps, args.gpus.split(","), args.test_freq, overrides, {"ACTOR_LR": args.actor_lr},
+            wandb=not args.no_wandb,
         ),
         references=refs,
         out_dir=args.out,

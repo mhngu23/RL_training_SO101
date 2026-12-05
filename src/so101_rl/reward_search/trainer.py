@@ -69,7 +69,9 @@ class GrpoTrainer:
         test_freq: int = 5,
         extra_overrides: list[str] = (),
         extra_env: dict[str, str] | None = None,  # train_grpo.sh knobs, e.g. {"ACTOR_LR": "2e-6"}
+        wandb: bool = True,
     ):
+        self.loggers = '["console","file","wandb"]' if wandb else '["console","file"]'
         self.data_dir = data_dir
         self.extra_env = dict(extra_env or {})
         self.steps = steps
@@ -87,9 +89,10 @@ class GrpoTrainer:
             "NGPUS": "1",
             "SO101_REWARD": str(spec.reward_dir),
             "DATA_DIR": str(self.data_dir),
-            "EXPERIMENT_NAME": f"rs_{spec.run_dir.parent.name}_{spec.name}",
+            # Unique per search: train_grpo.sh resumes the W&B run with the same name.
+            "EXPERIMENT_NAME": f"rs_{spec.run_dir.parent.parent.name}_{spec.run_dir.parent.name}_{spec.name}",
             "OUTPUT_DIR": str(spec.run_dir / "train"),
-            "LOGGER": '["console","file"]',
+            "LOGGER": self.loggers,
             "VERL_FILE_LOGGER_PATH": str(spec.run_dir / "metrics.jsonl"),
             **self.extra_env,
         }
