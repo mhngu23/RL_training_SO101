@@ -23,7 +23,7 @@ training launcher on `main`, and change one thing.
 
 | branch | what changes | status |
 |---|---|---|
-| [`main`](https://github.com/mhngu23/RL_training_SO101/tree/main) | baseline: text state in, tool calls out, hand-written reward | Qwen2.5-1.5B after 60 GRPO steps: reach 100%, lift 59%, place 53% on held-out episodes ([model](https://huggingface.co/hoang-khora/so101-qwen2.5-1.5b-grpo)) |
+| [`main`](https://github.com/mhngu23/RL_training_SO101/tree/main) | baseline: text state in, tool calls out, hand-written reward | Qwen2.5-1.5B after 60 GRPO steps: reach 100%, lift 63% on held-out episodes, ahead of zero-shot Claude Opus 5.5 on lift ([benchmark](#benchmark-rl-model-vs-zero-shot-claude), [model](https://huggingface.co/hoang-khora/so101-qwen2.5-1.5b-grpo)) |
 | [`llm-reward-search`](https://github.com/mhngu23/RL_training_SO101/tree/llm-reward-search) | **the reward**: Claude writes it | preliminary: reach learned faster than with the hand-written reward; lift and place not learned yet |
 | [`vlm`](https://github.com/mhngu23/RL_training_SO101/tree/vlm) | **the input**: the policy also sees camera images | training set up, no results yet |
 
@@ -155,6 +155,50 @@ python -m verl.model_merger merge --backend fsdp \
   --target_dir /scratch/$USER/so101_rl/merged/<exp>_stepN
 ```
 
+## Benchmark: RL model vs zero-shot Claude
+
+Our RL-trained 1.5B model against Claude Haiku 5.5 and Claude Opus 5.5 used zero-shot through
+Claude Code. All three get the same 60 held-out episodes (30 reach, 30 lift, validation seeds
+never seen in training), the same system prompt, the same three tools and the same 20-action
+budget.
+
+| model | reach | lift | TTFB p50 | first token p50 | turn p50 | time / episode | input tokens / episode (cached) | output tokens / episode | cost / episode |
+|---|---|---|---|---|---|---|---|---|---|
+| **Qwen2.5-1.5B + GRPO, step 60** (ours) | 100% | **63%** | **0.02 s** | **0.02 s** | **0.14 s** | **1.9 s** | 16.2k (–) | **575** | local GPU |
+| Claude Opus 5.5, zero-shot | 100% | 27% | 0.83 s | 1.20 s | 2.72 s | 18.4 s | 20.5k (16.8k) | 1,707 | $0.067 |
+| Claude Haiku 5.5, zero-shot | 100% | 3% | 0.70 s | 0.84 s | 1.44 s | 11.7 s | 26.2k (22.5k) | 1,681 | $0.002 |
+
+- **Success:** reach is solved by every model. On lift, 60 GRPO steps take the 1.5B model to
+  2.3× Opus 5.5 and 20× Haiku 5.5 zero-shot.
+- **Latency:** the RL model starts answering in 20 ms and finishes an episode in about 2 s;
+  Claude takes 12–18 s. Most of Claude's time is thinking (default effort). Our model runs on a
+  local H100 with no network hop, so part of the gap is infrastructure.
+- **Tokens:** the RL model generates about 3× fewer output tokens per episode, with no thinking.
+- The place task is left out of this table. Its success check is being tightened: it currently
+  accepts a cube pressed onto the target in a closed gripper, and the RL policy exploits that.
+
+How it was measured (`scripts/benchmark_models.py`):
+- **Claude:** runs headless through Claude Code (`claude -p`) on the logged-in account. Claude
+  Code's system prompt is replaced with ours, its built-in tools are disabled, and the sim
+  tools come from an MCP server (`scripts/so101_mcp_server.py`).
+- **Our model:** served by vLLM on one H100; its `<tool_call>` text is parsed exactly as in
+  training.
+- **Settings:** 4 episodes run concurrently for every model.
+- **Metrics:**
+  - TTFB: request sent to first streamed byte.
+  - First token: first generated token, which for Claude can be hidden thinking.
+  - Turn: one full assistant response.
+  - Cost: Claude Code's reported cost.
+
+```bash
+pip install -e '.[bench]'
+python scripts/benchmark_models.py --backend claude-code --model claude-opus-5-5 --out outputs/bench
+vllm serve <merged_ckpt> --served-model-name so101 --port 8000 &
+python scripts/benchmark_models.py --backend openai --base-url http://localhost:8000/v1 \
+    --model so101 --label qwen2.5-1.5b-grpo --out outputs/bench
+python scripts/benchmark_models.py --report outputs/bench   # writes outputs/bench/comparison.md
+```
+
 ## Layout
 
 ```
@@ -165,6 +209,8 @@ scripts/train_grpo.sh        verl GRPO launcher
 src/so101_rl/train.py        verl entrypoint + per-task success metrics + W&B rollout videos
 src/so101_rl/media.py        episode video writer
 scripts/evaluate.py          batched vLLM / scripted rollouts, success table, videos
+scripts/benchmark_models.py  success / latency / token comparison (vLLM model or Claude Code)
+scripts/so101_mcp_server.py  one sim episode as MCP tools, for Claude Code
 src/so101_rl/sim/env.py      MuJoCo scene, IK, skills, success + reward
 src/so101_rl/sim/scripted.py scripted expert
 src/so101_rl/prompts.py      system prompt, tool schemas, tool dispatch

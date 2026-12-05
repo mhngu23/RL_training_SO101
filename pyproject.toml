@@ -23,6 +23,7 @@ train = [
     "datasets>=3",  # the resolver otherwise picks 2.14, which breaks on current fsspec
 ]
 video = ["imageio[ffmpeg]"]
+bench = ["mcp>=2", "openai>=1"]  # scripts/benchmark_models.py, scripts/so101_mcp_server.py
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
