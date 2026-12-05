@@ -6,15 +6,37 @@ simulation, using **[verl](https://github.com/volcengine/verl)** (multi-turn GRP
 The LLM acts as a high-level controller. Each turn it calls one tool (`move_to(x, y, z)`,
 `open_gripper()`, `close_gripper()`), the simulator executes it (top-down IK + a smooth
 joint trajectory with real contact physics) and returns the new state as text. The episode
-ends when the model replies without a tool call or runs out of actions; the simulator then
-scores the trajectory and that score is the GRPO reward.
+ends when the model replies without a tool call or runs out of actions; the episode's
+trajectory is then scored by a reward function, and that score is the GRPO reward.
 
 ```
 dataset row (task, seed) ──► SO101AgentLoop ──► vLLM generates <tool_call>
                                    ▲                         │
                                    │   observation text      ▼
-                                   └──────────── SO101Env (MuJoCo) ──► final reward_score
+                                   └──────────── SO101Env (MuJoCo) ──► trajectory ──► reward ──► reward_score
 ```
+
+The reward is where this repo departs from a fixed RL setup. Besides the hand-written
+`baseline`, **Claude writes the reward functions**: an outer loop proposes per-task rewards,
+filters them offline, trains short GRPO runs with them, and has Claude diagnose filmed failures to
+write better ones (see [LLM-written rewards](#llm-written-rewards)). The task's hand-written
+success check stays the referee, so the two kinds of reward are compared on the same metric.
+
+```
+              ┌─────────────── outer loop: reward search (scripts/reward_search.py) ───────────────┐
+              │  Claude writes rewards ─► offline pre-screen ─► short GRPO runs ─► Claude analyses │
+              │        ▲                                                         filmed failures   │
+              │        └─────────────────────────── diagnosis ◄───────────────────────────┘        │
+              └───────────────────────────────────────┬────────────────────────────────────────────┘
+                                                      │ best reward per task (SO101_REWARD=<dir>)
+                                                      ▼
+              inner loop: GRPO (scripts/train_grpo.sh), unchanged except for the reward
+```
+
+**Results so far** ([details](#results-preliminary)): with the same GRPO config, the first
+Claude-written reach reward reaches 90% training success at step 7 instead of 11 and doubles mean
+success over the first 10 steps (0.52 vs 0.26). Lift and place are not learned yet with the
+round-1 rewards; the search is still running.
 
 ## Tasks
 
@@ -215,6 +237,46 @@ SO101_REWARD=/scratch/$USER/so101_rl/reward_search/<name>/best EXPERIMENT_NAME=g
 Metrics: area under `val-aux/so101_<task>/success/mean@1`, steps to a success threshold, and final
 success, mainly on lift and place (reach is solved within ~10 steps either way). Don't compare
 `critic/score` or the validation reward: the rewards have different scales.
+
+## Results (preliminary)
+
+**Headline: reach.** It is the only task with a completed comparison so far. One seed per arm,
+same `train_grpo.sh` config (`ACTOR_LR=2e-6`, batch 64×8, KL 0.001) and the same training
+episodes in the same order. Metric: success rate of each step's training batch
+(`so101_train/reach/success`), comparable across runs because both draw from the same train split.
+
+| reward | hardware | first step ≥ 50% | first step ≥ 90% | mean, steps 1–10 | mean, steps 1–20 |
+|---|---|---|---|---|---|
+| hand-written `baseline` (`grpo_qwen2.5-1.5b_1205_1303`) | 1× H100 | 9 | 11 | 0.26 | 0.62 |
+| Claude-written, round 1 (`rs_run7_h100_round_1_run_0`) | 1× H100, identical config | **6** | **7** | **0.52** | **0.76** |
+| Claude-written, round 1 (`rs_run5_round_1_run_0`) | 2× A100 + offload | 7 | 8 | 0.47 | 0.73 |
+
+Per-step reach success, steps 1–12:
+
+```
+baseline       .03 .03 .05 .07 .12 .17 .32 .39 .65 .77 .91 .97
+Claude (H100)  .07 .05 .10 .20 .32 .62 .91 .96 .96 .99 1.0 .99
+```
+
+Held-out validation agrees: reach is 100% at step 5 for the Claude reward (`search` split) and
+at step 10 for the baseline (`val` split, validated every 10 steps). The two splits differ, so
+the training-batch numbers above are the like-for-like ones.
+
+The winning reach reward is "success first, with capped penalties for named failure modes"
+(invalid calls, IK shortfall, disturbing the cube, needless grasping, long episodes), written by
+Claude Haiku 5.5 in its first round with no feedback yet.
+
+**Not (yet) better: lift and place.** With the round-1 rewards neither is learned (0% training
+success through step 20, against 55% lift and 6% place for the baseline at steps 21–30). The lift
+reward pays 1.0 only for full success and at most 0.1 for hovering above the cube, with nothing for
+grasping or lifting, so the policy learns to hover and stop: it never grasped once. The baseline
+pays for grasping and lift height. The pre-screen let it through because it only checks expert >
+half-expert > random. A stage check (grasped and lifting > grasped > hovering) would reject such
+rewards; the round-1 diagnosis feeds this failure back to the writer for rounds 2–3.
+
+**Caveats.** One seed per arm; round-1 candidates only; runs are short (30 steps); the search
+split has 40 reach / 22 lift / 34 place episodes. The real test is training the frozen winners
+against the baseline on the `val` split ([Comparing with the baseline](#comparing-with-the-baseline)).
 
 ## Evaluate
 
