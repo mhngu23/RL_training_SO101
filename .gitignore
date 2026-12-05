@@ -1,0 +1,9 @@
+assets/
+outputs/
+data/
+checkpoints/
+wandb/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.mp4

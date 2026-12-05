@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "so101-rl"
+version = "0.1.0"
+description = "RL fine-tuning of an open-source LLM (via verl) to control an SO-101 arm in MuJoCo"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "mujoco>=3.2",
+    "numpy",
+    "pandas",
+    "pyarrow>=19,<21",  # the vllm 0.12 stack pins numpy<2; pyarrow>=21 needs numpy 2
+]
+
+[project.optional-dependencies]
+# Training stack. Pinned to the newest verl whose vLLM build still targets CUDA 12
+# (the cluster driver is CUDA 12.7; verl>=0.9 pulls CUDA 13 torch/vllm wheels).
+train = [
+    "verl[vllm]==0.8.0",
+    "vllm==0.12.0",
+    "datasets>=3",  # the resolver otherwise picks 2.14, which breaks on current fsspec
+]
+video = ["imageio[ffmpeg]"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+so101_rl = ["sim/*.xml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,4 @@
+# Custom verl agent loops (rollout.agent.agent_loop_config_path).
+# Dataset rows select one via their `agent_name` column.
+- name: so101_agent
+  _target_: so101_rl.agent_loop.SO101AgentLoop
