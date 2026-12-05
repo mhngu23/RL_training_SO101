@@ -18,7 +18,10 @@ export AGENT_LOOP=${AGENT_LOOP:-so101_vlm_agent}
 export MAX_PROMPT_LENGTH=${MAX_PROMPT_LENGTH:-2048}
 export MAX_RESPONSE_LENGTH=${MAX_RESPONSE_LENGTH:-8192}
 export MAX_TOKEN_LEN_PER_GPU=${MAX_TOKEN_LEN_PER_GPU:-16384}
-# Recommended by verl's Qwen3-VL recipe: images differ every turn, so vLLM's mm cache only costs memory.
-export EXTRA_OVERRIDES=${EXTRA_OVERRIDES:-"+actor_rollout_ref.rollout.engine_kwargs.vllm.mm_processor_cache_gb=0"}
+# mm_processor_cache_gb=0: recommended by verl's Qwen3-VL recipe; images differ every turn, so vLLM's
+#   mm cache only costs memory.
+# mm_encoder_attn_backend=TORCH_SDPA: vLLM's bundled FA2 kernel (used for the ViT) ships for sm90 only as
+#   CUDA 12.8 PTX, which the CUDA 12.7 driver cannot JIT ("PTX was compiled with an unsupported toolchain").
+export EXTRA_OVERRIDES=${EXTRA_OVERRIDES:-"+actor_rollout_ref.rollout.engine_kwargs.vllm.mm_processor_cache_gb=0 +actor_rollout_ref.rollout.engine_kwargs.vllm.mm_encoder_attn_backend=TORCH_SDPA"}
 
 exec bash "$REPO_DIR/scripts/train_grpo.sh" "$@"
