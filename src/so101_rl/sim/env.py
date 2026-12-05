@@ -13,9 +13,13 @@ import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
+
+if TYPE_CHECKING:
+    from ..rewards import RewardSet
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_PATH = REPO_ROOT / "assets" / "robotstudio_so101" / "so101.xml"
@@ -89,9 +93,21 @@ class SO101Env:
     read-only outside `render`), but each owns its own `MjData`.
     """
 
-    def __init__(self, task: str = "place", seed: int = 0, max_actions: int = 20, model: mujoco.MjModel | None = None):
+    def __init__(
+        self,
+        task: str = "place",
+        seed: int = 0,
+        max_actions: int = 20,
+        model: mujoco.MjModel | None = None,
+        reward_set: RewardSet | None = None,
+    ):
         if task not in TASKS:
             raise ValueError(f"task must be one of {TASKS}, got {task!r}")
+        if reward_set is None:
+            from ..rewards import baseline_reward_set
+
+            reward_set = baseline_reward_set()
+        self.reward_set = reward_set
         self.task = task
         self.seed = seed
         self.max_actions = max_actions
@@ -150,7 +166,10 @@ class SO101Env:
         self.initial_place_dist = self._place_dist()
         self.done = False
         self.recording: list[np.ndarray] | None = None  # qpos snapshots, see start_recording
+        self.keyframes: list[int] = []  # index into `recording` after each executed skill
         self.action_log: list[str] = []
+        self.initial_state = self.state()
+        self.steps: list[dict] = []  # per-call log, see trajectory()
         return self.describe()
 
     # ----------------------------------------------------------- properties
@@ -229,10 +248,13 @@ class SO101Env:
             mujoco.mj_step(self.model, self.data)
 
     def _track(self) -> None:
-        self.max_cube_height = max(self.max_cube_height, self.cube_pos[2])
+        cube_z = self.cube_pos[2]
+        grasped = self.is_grasped()
+        self.max_cube_height = max(self.max_cube_height, cube_z)
         self.min_reach_dist = min(self.min_reach_dist, self._reach_dist())
-        if self.is_grasped():
-            self.ever_grasped = True
+        self.ever_grasped |= grasped
+        self._step_max_cube_z = max(self._step_max_cube_z, cube_z)
+        self._step_grasped |= grasped
 
     def _drive(self, q_target: np.ndarray, grip_target: float, duration: float) -> None:
         """Move arm + gripper to targets with a smoothstep trajectory, then settle."""
@@ -254,6 +276,7 @@ class SO101Env:
         self._track()
         if self.recording is not None:
             self.recording.append(d.qpos.copy())
+            self.keyframes.append(len(self.recording) - 1)
 
     # Elbow-up seeds (shoulder_lift, elbow_flex, wrist_flex) for multi-start IK.
     _IK_SEEDS = np.array([[-1.0, 1.0, 1.2], [0.0, 0.0, 1.5], [0.5, -0.5, 1.5], [-0.5, 0.5, 1.0]])
@@ -314,7 +337,24 @@ class SO101Env:
             self.done = True
             return "Action budget exhausted. The episode is over."
         self.num_actions += 1
+        self._step_max_cube_z = self.cube_pos[2]
+        self._step_grasped = self.is_grasped()
         return None
+
+    def _log_step(self, action: str, args: dict, valid: bool, ik_err: float | None = None) -> None:
+        state = self.state()
+        self.steps.append(
+            {
+                "action": action,
+                "args": args,
+                "valid": valid,
+                "ik_err": ik_err,
+                # extrema while the skill ran; invalid calls run nothing, so they equal the state
+                "max_cube_z": float(self._step_max_cube_z) if valid else float(state["cube_pos"][2]),
+                "grasped_during": bool(self._step_grasped) if valid else state["grasped"],
+                "state": state,
+            }
+        )
 
     def move_to(self, x: float, y: float, z: float) -> StepResult:
         if (msg := self._pre_action()) is not None:
@@ -326,6 +366,7 @@ class SO101Env:
         grip = self.data.ctrl[self._grip_act]
         dist = np.linalg.norm(q - self.data.ctrl[self._arm_act])
         self._drive(q, grip, duration=float(np.clip(dist / 1.5, 0.4, 1.5)))
+        self._log_step("move_to", {"x": float(x), "y": float(y), "z": float(z)}, True, ik_err=float(err))
         notes = []
         if not np.allclose(req, target_cm):
             notes.append(f"Requested point was outside the workspace and was clamped to {self._fmt(target_cm / 100)} cm.")
@@ -338,6 +379,7 @@ class SO101Env:
             return StepResult(msg, {"valid": False})
         self.action_log.append("open_gripper()")
         self._drive(self.data.ctrl[self._arm_act].copy(), GRIPPER_OPEN, duration=0.4)
+        self._log_step("open_gripper", {}, True)
         return StepResult(self.describe(), {"valid": True})
 
     def close_gripper(self) -> StepResult:
@@ -345,11 +387,13 @@ class SO101Env:
             return StepResult(msg, {"valid": False})
         self.action_log.append("close_gripper()")
         self._drive(self.data.ctrl[self._arm_act].copy(), GRIPPER_CLOSED, duration=0.6)
+        self._log_step("close_gripper", {}, True)
         return StepResult(self.describe(), {"valid": True})
 
-    def invalid(self, message: str) -> StepResult:
+    def invalid(self, message: str, action: str = "<malformed>", args: dict | None = None) -> StepResult:
         """Record a malformed / unknown action from the policy."""
         self.num_invalid += 1
+        self._log_step(action, dict(args or {}), False)
         return StepResult(message, {"valid": False})
 
     # --------------------------------------------------------------- reward
@@ -361,25 +405,47 @@ class SO101Env:
         resting = self.cube_pos[2] < CUBE_HALF + 0.005
         return resting and self._place_dist() < TARGET_RADIUS and not self.is_grasped()
 
-    def reward(self) -> tuple[float, dict]:
-        """Final episode reward in [0, 1] (success = 1) plus diagnostics.
+    def state(self) -> dict:
+        """Snapshot of everything a reward may depend on (positions in metres, base frame)."""
+        return {
+            "tcp_pos": self.tcp_pos,
+            "cube_pos": self.cube_pos,
+            "gripper_closed": bool(self.gripper_closed),
+            "grasped": bool(self.is_grasped()),
+            "reach_dist": self._reach_dist(),
+            "place_dist": self._place_dist(),
+        }
 
-        Dense shaping terms are capped at 0.5 so success always dominates.
+    def trajectory(self) -> dict:
+        """The episode as plain data: the only input reward functions get.
+
+        The schema is documented for reward-writing LLMs in `so101_rl.rewards.TRAJECTORY_DOC`;
+        keep the two in sync.
         """
-        success = self.success()
+        return {
+            "task": self.task,
+            "max_actions": self.max_actions,
+            "target_pos": self.target_pos,
+            "constants": {"cube_half": CUBE_HALF, "lift_height": LIFT_HEIGHT, "target_radius": TARGET_RADIUS},
+            "initial": self.initial_state,
+            "steps": list(self.steps),
+            "final": self.state(),
+            "success": bool(self.success()),
+            "num_actions": self.num_actions,
+            "num_invalid": self.num_invalid,
+            "ever_grasped": bool(self.ever_grasped),
+            "max_cube_z": float(self.max_cube_height),
+            "min_reach_dist": float(self.min_reach_dist),
+            "initial_place_dist": float(self.initial_place_dist),
+        }
+
+    def diagnostics(self) -> dict[str, float]:
+        """Reward-independent episode metrics, identical for every reward function."""
         reach_progress = float(np.clip(1 - self.min_reach_dist / 0.15, 0, 1))
         lift_progress = float(np.clip((self.max_cube_height - CUBE_HALF) / (LIFT_HEIGHT - CUBE_HALF), 0, 1))
         place_progress = float(np.clip(1 - self._place_dist() / max(self.initial_place_dist, 1e-6), 0, 1))
-        if self.task == "reach":
-            shaped = 0.5 * reach_progress
-        elif self.task == "lift":
-            shaped = 0.15 * reach_progress + 0.1 * self.ever_grasped + 0.25 * lift_progress
-        else:
-            shaped = 0.1 * reach_progress + 0.1 * self.ever_grasped + 0.1 * lift_progress + 0.2 * place_progress
-        score = 1.0 if success else shaped
-        score -= 0.05 * min(self.num_invalid, 4)
-        info = {
-            "success": float(success),
+        return {
+            "success": float(self.success()),
             "ever_grasped": float(self.ever_grasped),
             "num_actions": float(self.num_actions),
             "num_invalid": float(self.num_invalid),
@@ -387,7 +453,15 @@ class SO101Env:
             "lift_progress": lift_progress,
             "place_progress": place_progress,
         }
-        return float(score), info
+
+    def reward(self) -> tuple[float, dict]:
+        """Episode reward from `self.reward_set` plus diagnostics and reward components.
+
+        The info dict has the same keys for every task under a given reward set, as verl
+        requires for `reward_extra_info`.
+        """
+        score, components = self.reward_set(self.trajectory())
+        return score, {**self.diagnostics(), **components}
 
     # ---------------------------------------------------------------- render
     def render(self, width: int = 480, height: int = 360, camera: str = "front") -> np.ndarray:

@@ -26,9 +26,12 @@ dataset row (task, seed) ──► SO101AgentLoop ──► vLLM generates <tool
 
 Cube and target are spawned 16–26 cm from the base, inside the arm's top-down workspace.
 
-**Reward** (`SO101Env.reward`): `1.0` on success; otherwise shaped partial credit capped at
+**Reward** (`SO101Env.reward`) is pluggable, chosen with `SO101_REWARD` (see
+[LLM-written rewards](#llm-written-rewards)). The default, `baseline`
+(`src/so101_rl/rewards/baseline.py`): `1.0` on success; otherwise shaped partial credit capped at
 `0.5` (approach progress, grasp, lift height, distance moved toward target);
-`-0.05` per malformed or unknown tool call (up to 4).
+`-0.05` per malformed or unknown tool call (up to 4). Whatever the reward, `SO101Env.success()`
+is logged unchanged, so runs with different rewards are compared on the same success metric.
 
 ## Setup
 
@@ -96,6 +99,41 @@ python scripts/make_dataset.py --out data/stage1 --tasks reach,lift
 python scripts/make_dataset.py --out data/stage2 --tasks reach,lift,place --weights 1,2,4
 ```
 
+## LLM-written rewards
+
+Instead of hand-tuning the shaping, `scripts/reward_search.py` has Claude write it (Eureka-style):
+
+```
+Claude Haiku ─► 4 reward candidates / task ──► offline pre-screen ──► top 2 ──► 30-step GRPO runs
+     ▲                                          (expert > partial > random,      (1 GPU each, val on
+     │                                           finite, in [-1, 1.5])            the `search` split)
+     └── Claude Haiku diagnoses keyframes of failed filmed episodes ◄─────────────────────┘
+```
+
+```bash
+pip install -e '.[search]'
+# Claude runs through headless Claude Code (`claude -p`, your login); or --backend api + ANTHROPIC_API_KEY
+python scripts/make_dataset.py --out data/so101                # writes train / val / search splits
+python scripts/reward_search.py --out /scratch/$USER/so101_rl/reward_search/run1 [--pause-between-rounds]
+SO101_REWARD=/scratch/$USER/so101_rl/reward_search/run1/best ACTOR_LR=2e-6 bash scripts/train_grpo.sh  # baseline's LR
+```
+
+- A reward is a module with `COMPONENTS` and `compute_reward(traj) -> (score, {term: value})`;
+  `traj` is `SO101Env.trajectory()` (schema: `so101_rl.rewards.TRAJECTORY_DOC`). Generated code
+  runs with only `math`/`numpy` and no file access; if it raises at training time the episode
+  scores 0 and `reward_error` is logged instead of the run dying.
+- Each round per task: 4 candidates → pre-screen on scripted-expert / half-expert / random
+  episodes → the top 2 are trained for 30 steps (run *j* trains every task's *j*-th candidate) →
+  scored by the area under their **search-split** success curve → Claude Haiku looks at keyframes
+  of the best run's filmed failures and writes `diagnosis.json`, which the writer gets next round.
+- After 3 rounds the best per task (ties: fewer terms) goes to `<out>/best/`. Every candidate,
+  pre-screen result, run log, curve and diagnosis stays under `<out>/round_<r>/`.
+  With `--pause-between-rounds` you can edit a `diagnosis.json` before the next round.
+- Selection only ever sees the `search` split. Compare the frozen winner against the baseline on
+  the `val` split with the same `train_grpo.sh` config: `val-aux/so101_<task>/success/mean@1`
+  (rewards differ in scale, so don't compare `critic/score` or validation reward).
+  Reward terms are logged as `so101_train/<task>/rc/<term>`.
+
 ## Evaluate
 
 ```bash
@@ -126,11 +164,16 @@ src/so101_rl/sim/env.py      MuJoCo scene, IK, skills, success + reward
 src/so101_rl/sim/scripted.py scripted expert
 src/so101_rl/prompts.py      system prompt, tool schemas, tool dispatch
 src/so101_rl/agent_loop.py   verl ToolAgentLoop subclass that owns one env per trajectory
+src/so101_rl/rewards/        pluggable rewards: baseline, restricted loader for generated code
+src/so101_rl/reward_search/  search loop, pre-screen, Claude writer/analyst, GRPO run adapter
+scripts/reward_search.py     LLM reward search driver
 ```
 
 ## Extending
 
-- **New task:** add it to `TASKS`, `task_instruction`, `success` and `reward` in `env.py`.
+- **New task:** add it to `TASKS`, `task_instruction` and `success` in `env.py`, its baseline
+  shaping in `rewards/baseline.py`, its success rule in `rewards.TRAJECTORY_DOC`, and its plan in
+  `sim/scripted.py` (the reward pre-screen needs expert episodes).
 - **New skill/tool:** add a method on `SO101Env`, a schema in `prompts.TOOL_SCHEMAS` and a
   branch in `prompts.execute_tool`.
 - **Vision:** `SO101Env.render()` already produces RGB frames. Returning them as

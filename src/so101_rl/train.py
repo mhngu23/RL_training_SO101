@@ -7,6 +7,7 @@ logs them for every training batch, overall and per task, e.g.
     so101_train/success            fraction of training rollouts that solved their task
     so101_train/place/success      same, place episodes only
     so101_train/lift/ever_grasped  ...
+    so101_train/lift/rc/<term>     components of the active reward (see so101_rl.rewards)
 
 It also uploads the rollout videos that SO101AgentLoop records for flagged validation
 episodes (`extra_info.record_video`) as `rollout_videos/<task>_<seed>` after every validation.
@@ -41,6 +42,7 @@ EPISODE_METRICS = (
     "reach_progress",
     "lift_progress",
     "place_progress",
+    "reward_error",
 )
 
 
@@ -57,6 +59,15 @@ def so101_batch_metrics(non_tensor_batch: dict) -> dict[str, float]:
             mask = tasks == task
             if mask.any():
                 metrics[f"so101_train/{task}/{k}"] = float(vals[mask].mean())
+    # Reward components `rc/<task>/<term>` are only meaningful on that task's episodes.
+    for key in non_tensor_batch:
+        if not str(key).startswith("rc/"):
+            continue
+        _, task, term = key.split("/", 2)
+        mask = tasks == task
+        if mask.any():
+            vals = np.asarray(non_tensor_batch[key], dtype=np.float64)
+            metrics[f"so101_train/{task}/rc/{term}"] = float(vals[mask].mean())
     return metrics
 
 

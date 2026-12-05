@@ -37,3 +37,14 @@ def test_upload_rollout_videos_without_wandb_run(tmp_path):
     assert (tmp_path / "step_00007" / "fail" / "reach_3.json").exists()
     assert not (tmp_path / "pending").exists()
     assert upload_rollout_videos(tmp_path, step=8) == 0
+
+
+def test_batch_metrics_reward_components_only_count_their_task():
+    batch = {
+        "data_source": np.array(["so101_lift", "so101_lift", "so101_reach"], dtype=object),
+        "success": np.array([0.0, 1.0, 1.0], dtype=object),
+        "rc/lift/grasp": np.array([1.0, 0.0, 0.0], dtype=object),
+    }
+    m = so101_batch_metrics(batch)
+    assert m["so101_train/lift/rc/grasp"] == 0.5
+    assert "so101_train/reach/rc/grasp" not in m

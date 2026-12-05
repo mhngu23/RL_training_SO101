@@ -1,6 +1,8 @@
 """Build verl RL parquet files of SO-101 episodes.
 
-Each row is one episode: a (task, seed) pair plus the opening chat messages. The agent loop
+Each row is one episode: a (task, seed) pair plus the opening chat messages. Three splits with
+disjoint seed ranges: `train`, `val` (headline results) and `search` (only used to rank candidate
+rewards in scripts/reward_search.py, so the reward search never tunes on `val`). The agent loop
 rebuilds the identical simulator state from `extra_info.sim`, so the observation in the
 prompt matches what the policy is acting on.
 
@@ -19,6 +21,7 @@ from so101_rl.prompts import initial_messages
 from so101_rl.sim.env import TASKS, SO101Env, build_model
 
 VAL_SEED_OFFSET = 1_000_000  # keeps validation episodes disjoint from training ones
+SEARCH_SEED_OFFSET = 2_000_000  # reward-search selection episodes, disjoint from both
 
 
 def make_rows(
@@ -62,6 +65,8 @@ def main() -> None:
     p.add_argument("--n-val", type=int, default=128)
     p.add_argument("--max-actions", type=int, default=20)
     p.add_argument("--val-videos-per-task", type=int, default=2, help="validation episodes per task to film")
+    p.add_argument("--n-search", type=int, default=96, help="reward-search selection episodes")
+    p.add_argument("--search-videos-per-task", type=int, default=6, help="search episodes per task to film")
     args = p.parse_args()
 
     tasks = args.tasks.split(",")
@@ -77,6 +82,7 @@ def main() -> None:
     for split, n, seed0, videos in (
         ("train", args.n_train, 0, 0),
         ("val", args.n_val, VAL_SEED_OFFSET, args.val_videos_per_task),
+        ("search", args.n_search, SEARCH_SEED_OFFSET, args.search_videos_per_task),
     ):
         df = pd.DataFrame(make_rows(split, n, tasks, w, args.max_actions, seed0, videos))
         path = args.out / f"{split}.parquet"

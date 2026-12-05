@@ -73,13 +73,13 @@ def execute_tool(env: SO101Env, name: str, args: dict) -> str:
         if name == "move_to":
             missing = [k for k in ("x", "y", "z") if k not in args]
             if missing:
-                return env.invalid(f"move_to is missing arguments: {missing}").observation
+                return env.invalid(f"move_to is missing arguments: {missing}", name, args).observation
             return env.move_to(float(args["x"]), float(args["y"]), float(args["z"])).observation
         if name == "open_gripper":
             return env.open_gripper().observation
         if name == "close_gripper":
             return env.close_gripper().observation
     except (TypeError, ValueError) as e:
-        return env.invalid(f"Invalid arguments for {name}: {e}").observation
+        return env.invalid(f"Invalid arguments for {name}: {e}", name, args).observation
     names = [t["function"]["name"] for t in TOOL_SCHEMAS]
-    return env.invalid(f"Unknown tool {name!r}. Available tools: {names}").observation
+    return env.invalid(f"Unknown tool {name!r}. Available tools: {names}", name, args).observation

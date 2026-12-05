@@ -7,7 +7,8 @@ cannot hold simulator state across turns. This subclass keeps its multi-turn tok
 bookkeeping but:
   * creates one `SO101Env` per trajectory from `extra_info.sim` of the dataset row,
   * dispatches tool calls straight to that env, and
-  * sets the trajectory's `reward_score` from the env, so no reward function is needed.
+  * sets the trajectory's `reward_score` from the env, so no verl reward function is needed.
+    The env scores with the reward set named by `SO101_REWARD` (see `so101_rl.rewards`).
 
 Rows with `extra_info.record_video` (a few validation episodes) are rendered and written to
 `$SO101_VIDEO_DIR/pending/`; `so101_rl.train` uploads them to W&B after each validation.
@@ -31,6 +32,7 @@ from verl.tools.schemas import OpenAIFunctionToolSchema, ToolResponse
 
 from .media import save_episode_video
 from .prompts import TOOL_SCHEMAS, execute_tool
+from .rewards import reward_set_from_env
 from .sim.env import SO101Env, build_model
 
 logger = logging.getLogger(__file__)
@@ -44,6 +46,11 @@ _LOCK_KEY = "__so101_lock__"
 def _shared_model():
     # Compiling the MJCF takes ~50 ms; envs share one read-only model per worker process.
     return build_model()
+
+
+@functools.cache
+def _shared_reward_set():
+    return reward_set_from_env()
 
 
 class SO101AgentLoop(ToolAgentLoop):
@@ -65,6 +72,7 @@ class SO101AgentLoop(ToolAgentLoop):
             seed=int(sim_cfg["seed"]),
             max_actions=int(sim_cfg["max_actions"]),
             model=_shared_model(),
+            reward_set=_shared_reward_set(),
         )
         video_dir = os.environ.get("SO101_VIDEO_DIR")
         record = bool(extra_info.get("record_video")) and video_dir is not None
@@ -99,7 +107,7 @@ class SO101AgentLoop(ToolAgentLoop):
             if not isinstance(args, dict):
                 raise TypeError("arguments must be a JSON object")
         except (json.JSONDecodeError, TypeError) as e:
-            return ToolResponse(text=env.invalid(f"Invalid JSON arguments for {tool_call.name}: {e}").observation), 0.0, {}
+            return ToolResponse(text=env.invalid(f"Invalid JSON arguments for {tool_call.name}: {e}", tool_call.name).observation), 0.0, {}
         async with tools_kwargs[_LOCK_KEY]:
             text = await asyncio.to_thread(execute_tool, env, tool_call.name, args)
         return ToolResponse(text=text), 0.0, {}

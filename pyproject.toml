@@ -23,6 +23,8 @@ train = [
     "datasets>=3",  # the resolver otherwise picks 2.14, which breaks on current fsspec
 ]
 video = ["imageio[ffmpeg]"]
+# LLM reward search (scripts/reward_search.py): Claude API + keyframes from rollout videos
+search = ["anthropic>=0.71", "imageio[ffmpeg]"]
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
