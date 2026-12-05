@@ -29,6 +29,14 @@ from so101_rl.sim.env import TASKS, SO101Env, build_model
 
 REPO_DIR = Path(__file__).resolve().parents[1]
 
+# The baseline's config was sized for an 80 GB H100. On 40 GB A100s the actor's weights and Adam
+# state must leave the GPU between phases, or vLLM cannot wake up for the next rollout. Offloading
+# changes where tensors live, not the update.
+OFFLOAD_OVERRIDES = [
+    "actor_rollout_ref.actor.fsdp_config.param_offload=True",
+    "actor_rollout_ref.actor.fsdp_config.optimizer_offload=True",
+]
+
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -46,6 +54,7 @@ def main() -> None:
     # leaves too little for the actor: vLLM then fails to wake up after the first update. 0.35 still
     # holds the KV cache for a full 64x8 rollout batch; it only bounds rollout throughput.
     p.add_argument("--rollout-gpu-mem", default="0.35", help="ROLLOUT_GPU_MEM_UTIL for the short runs")
+    p.add_argument("--no-offload", action="store_true", help="keep actor state on GPU (enough memory, e.g. H100)")
     # Default: one run at a time over both GPUs. The baseline config (on an 80 GB H100) does not fit
     # one 40 GB A100; FSDP over two shards the weights and optimizer state, with identical updates.
     p.add_argument("--gpus", default="0,1", help="GPU ids for the short runs")
@@ -58,6 +67,8 @@ def main() -> None:
     p.add_argument("--pause-between-rounds", action="store_true", help="wait for Enter after each round (edit diagnosis.json meanwhile)")
     args, overrides = p.parse_known_args()
     overrides = [o for o in overrides if o != "--"]
+    if not args.no_offload:
+        overrides = OFFLOAD_OVERRIDES + overrides
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not (args.data_dir / "search.parquet").exists():
