@@ -20,6 +20,13 @@ recover: open the gripper, move back above the cube and try again.
 - You may call up to 4 tools per turn; they run in the order written and you get the state after each.
 - When the task is complete, reply with a short message and no tool call."""
 
+# Appended for the VLM policy (vlm_agent_loop.py), which also gets a camera image with every state.
+VISION_NOTE = """
+
+Along with each state you get a camera image of the scene, taken from in front of and to the \
+right of the robot. The red cube and the green target disc are visible in it; use the image \
+together with the text state."""
+
 MAX_CALLS_PER_TURN = 4  # keep in sync with rollout.multi_turn.max_parallel_calls
 
 TOOL_SCHEMAS = [
@@ -58,11 +65,14 @@ TOOL_SCHEMAS = [
 ]
 
 
-def initial_messages(env: SO101Env) -> list[dict]:
-    """Chat messages that start an episode. Tools are passed separately via the chat template."""
+def initial_messages(env: SO101Env, vision: bool = False) -> list[dict]:
+    """Chat messages that start an episode. Tools are passed separately via the chat template.
+
+    With `vision`, the VLM agent loop inserts the first camera image into the user message.
+    """
     user = f"Task: {env.task_instruction()}\n\nCurrent state:\n{env.describe()}"
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": SYSTEM_PROMPT + (VISION_NOTE if vision else "")},
         {"role": "user", "content": user},
     ]
 

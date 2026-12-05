@@ -1,0 +1,4 @@
+# Image + text agent loop for VLM policies (rollout.agent.agent_loop_config_path).
+# Datasets built with `make_dataset.py --vision` select it via their `agent_name` column.
+- name: so101_vlm_agent
+  _target_: so101_rl.vlm_agent_loop.SO101VLMAgentLoop

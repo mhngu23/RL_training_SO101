@@ -26,6 +26,7 @@ ROLLOUT_N=${ROLLOUT_N:-8}                      # GRPO group size: rollouts per e
 PPO_MINI_BATCH_SIZE=${PPO_MINI_BATCH_SIZE:-32}
 MAX_PROMPT_LENGTH=${MAX_PROMPT_LENGTH:-1024}
 MAX_RESPONSE_LENGTH=${MAX_RESPONSE_LENGTH:-5120}  # all turns (actions + observations) of one episode
+MAX_TOKEN_LEN_PER_GPU=${MAX_TOKEN_LEN_PER_GPU:-16384}  # >= prompt + response (dynamic batching)
 MAX_TURNS=${MAX_TURNS:-21}                     # >= max_actions (make_dataset.py, 20) + 1 so the policy can say "done"
 
 ACTOR_LR=${ACTOR_LR:-1e-6}
@@ -41,10 +42,16 @@ TOTAL_EPOCHS=${TOTAL_EPOCHS:-1000}             # effectively "until stopped"
 SAVE_FREQ=${SAVE_FREQ:-20}
 MAX_CKPT_TO_KEEP=${MAX_CKPT_TO_KEEP:-3}        # older checkpoints are deleted (~15 GB each for 1.5B)
 TEST_FREQ=${TEST_FREQ:-10}
+
+# Agent loop (see configs/); scripts/train_grpo_vlm.sh switches these to the image + text variant.
+AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-$REPO_DIR/configs/agent_loop.yaml}
+AGENT_LOOP=${AGENT_LOOP:-so101_agent}
+MAKE_DATASET_ARGS=${MAKE_DATASET_ARGS:-}       # e.g. --vision
+EXTRA_OVERRIDES=(${EXTRA_OVERRIDES:-})         # Hydra overrides set by wrapper scripts
 # ---- end user-adjustable ----
 
 if [[ ! -f "$DATA_DIR/train.parquet" ]]; then
-  python scripts/make_dataset.py --out "$DATA_DIR"
+  python scripts/make_dataset.py --out "$DATA_DIR" $MAKE_DATASET_ARGS
 fi
 
 # MuJoCo runs headless inside Ray workers.
@@ -79,7 +86,7 @@ ACTOR=(
     actor_rollout_ref.actor.optim.lr=$ACTOR_LR
     actor_rollout_ref.actor.ppo_mini_batch_size=$PPO_MINI_BATCH_SIZE
     actor_rollout_ref.actor.use_dynamic_bsz=True
-    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=16384
+    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$MAX_TOKEN_LEN_PER_GPU
     actor_rollout_ref.actor.use_kl_loss=True
     actor_rollout_ref.actor.kl_loss_coef=$KL_LOSS_COEF
     actor_rollout_ref.actor.kl_loss_type=low_var_kl
@@ -94,7 +101,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.tensor_model_parallel_size=$ROLLOUT_TP
     actor_rollout_ref.rollout.gpu_memory_utilization=$ROLLOUT_GPU_MEM_UTIL
     actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=True
-    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=16384
+    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=$MAX_TOKEN_LEN_PER_GPU
     actor_rollout_ref.rollout.temperature=1.0
     actor_rollout_ref.rollout.val_kwargs.temperature=0
     actor_rollout_ref.rollout.val_kwargs.do_sample=False
@@ -104,15 +111,15 @@ ROLLOUT=(
     actor_rollout_ref.rollout.multi_turn.max_user_turns=$MAX_TURNS
     actor_rollout_ref.rollout.multi_turn.max_tool_response_length=1024
     actor_rollout_ref.rollout.multi_turn.max_parallel_calls=4   # = prompts.MAX_CALLS_PER_TURN
-    actor_rollout_ref.rollout.agent.agent_loop_config_path="$REPO_DIR/configs/agent_loop.yaml"
-    actor_rollout_ref.rollout.agent.default_agent_loop=so101_agent
+    actor_rollout_ref.rollout.agent.agent_loop_config_path="$AGENT_LOOP_CONFIG"
+    actor_rollout_ref.rollout.agent.default_agent_loop=$AGENT_LOOP
     actor_rollout_ref.rollout.agent.num_workers=8
 )
 
 REF=(
     actor_rollout_ref.ref.fsdp_config.param_offload=True
     actor_rollout_ref.ref.log_prob_use_dynamic_bsz=True
-    actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384
+    actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=$MAX_TOKEN_LEN_PER_GPU
 )
 
 TRAINER=(
@@ -140,4 +147,5 @@ python -m so101_rl.train \
     "${ROLLOUT[@]}" \
     "${REF[@]}" \
     "${TRAINER[@]}" \
+    "${EXTRA_OVERRIDES[@]}" \
     "$@"

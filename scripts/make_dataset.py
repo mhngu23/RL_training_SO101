@@ -5,6 +5,7 @@ rebuilds the identical simulator state from `extra_info.sim`, so the observation
 prompt matches what the policy is acting on.
 
     python scripts/make_dataset.py --out data/so101 --tasks reach,lift,place
+    python scripts/make_dataset.py --out data/so101_vlm --vision   # image + text, VLM agent loop
 """
 
 from __future__ import annotations
@@ -22,7 +23,14 @@ VAL_SEED_OFFSET = 1_000_000  # keeps validation episodes disjoint from training 
 
 
 def make_rows(
-    split: str, n: int, tasks: list[str], weights: np.ndarray, max_actions: int, seed0: int, videos_per_task: int = 0
+    split: str,
+    n: int,
+    tasks: list[str],
+    weights: np.ndarray,
+    max_actions: int,
+    seed0: int,
+    videos_per_task: int = 0,
+    vision: bool = False,
 ) -> list[dict]:
     model = build_model()
     rng = np.random.default_rng(seed0)
@@ -37,8 +45,8 @@ def make_rows(
         rows.append(
             {
                 "data_source": f"so101_{task}",
-                "agent_name": "so101_agent",
-                "prompt": initial_messages(env),
+                "agent_name": "so101_vlm_agent" if vision else "so101_agent",
+                "prompt": initial_messages(env, vision=vision),
                 "ability": "robotics",
                 "reward_model": {"style": "rule", "ground_truth": ""},
                 "extra_info": {
@@ -62,6 +70,7 @@ def main() -> None:
     p.add_argument("--n-val", type=int, default=128)
     p.add_argument("--max-actions", type=int, default=20)
     p.add_argument("--val-videos-per-task", type=int, default=2, help="validation episodes per task to film")
+    p.add_argument("--vision", action="store_true", help="image + text observations (so101_vlm_agent loop)")
     args = p.parse_args()
 
     tasks = args.tasks.split(",")
@@ -78,7 +87,7 @@ def main() -> None:
         ("train", args.n_train, 0, 0),
         ("val", args.n_val, VAL_SEED_OFFSET, args.val_videos_per_task),
     ):
-        df = pd.DataFrame(make_rows(split, n, tasks, w, args.max_actions, seed0, videos))
+        df = pd.DataFrame(make_rows(split, n, tasks, w, args.max_actions, seed0, videos, args.vision))
         path = args.out / f"{split}.parquet"
         df.to_parquet(path)
         counts = df["data_source"].value_counts().to_dict()

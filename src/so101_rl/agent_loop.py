@@ -75,7 +75,9 @@ class SO101AgentLoop(ToolAgentLoop):
         # verl runs a turn's tool calls with asyncio.gather; the lock (FIFO) makes them
         # execute one at a time, in the order the model wrote them.
         tools_kwargs = {_ENV_KEY: env, _LOCK_KEY: asyncio.Lock()}
-        output = await super().run(sampling_params, **{**kwargs, "tools_kwargs": tools_kwargs})
+        raw_prompt = await self._initial_messages(env, list(kwargs["raw_prompt"]))
+        kwargs = {**kwargs, "raw_prompt": raw_prompt, "tools_kwargs": tools_kwargs}
+        output = await super().run(sampling_params, **kwargs)
 
         if record:
             path = Path(video_dir) / "pending" / f"{env.task}_{env.seed}.mp4"
@@ -102,4 +104,12 @@ class SO101AgentLoop(ToolAgentLoop):
             return ToolResponse(text=env.invalid(f"Invalid JSON arguments for {tool_call.name}: {e}").observation), 0.0, {}
         async with tools_kwargs[_LOCK_KEY]:
             text = await asyncio.to_thread(execute_tool, env, tool_call.name, args)
-        return ToolResponse(text=text), 0.0, {}
+            # Still under the lock: the observation must show the state right after this call.
+            return await self._observation(env, text), 0.0, {}
+
+    # Hooks for subclasses (see vlm_agent_loop.py).
+    async def _initial_messages(self, env: SO101Env, messages: list[dict]) -> list[dict]:
+        return messages
+
+    async def _observation(self, env: SO101Env, text: str) -> ToolResponse:
+        return ToolResponse(text=text)

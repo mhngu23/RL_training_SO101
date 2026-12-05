@@ -96,6 +96,20 @@ python scripts/make_dataset.py --out data/stage1 --tasks reach,lift
 python scripts/make_dataset.py --out data/stage2 --tasks reach,lift,place --weights 1,2,4
 ```
 
+### Vision (image + text) variant
+
+`scripts/train_grpo_vlm.sh` trains a VLM (default `Qwen/Qwen3-VL-2B-Instruct`) that gets a
+320x256 frame from the `obs` camera (80 image tokens) in the opening prompt and after every
+action, alongside the same text state. It builds `data/so101_vlm` with
+`make_dataset.py --vision` and uses the `so101_vlm_agent` loop (`configs/agent_loop_vlm.yaml`,
+`src/so101_rl/vlm_agent_loop.py`). Frames are rendered on one dedicated thread per process
+(`src/so101_rl/vision.py`), because EGL contexts are bound to the thread that created them.
+Needs `qwen-vl-utils` (part of the `train` extra).
+
+```bash
+EXPERIMENT_NAME=grpo_qwen3vl-2b bash scripts/train_grpo_vlm.sh
+```
+
 ## Evaluate
 
 ```bash
@@ -133,6 +147,5 @@ src/so101_rl/agent_loop.py   verl ToolAgentLoop subclass that owns one env per t
 - **New task:** add it to `TASKS`, `task_instruction`, `success` and `reward` in `env.py`.
 - **New skill/tool:** add a method on `SO101Env`, a schema in `prompts.TOOL_SCHEMAS` and a
   branch in `prompts.execute_tool`.
-- **Vision:** `SO101Env.render()` already produces RGB frames. Returning them as
-  `ToolResponse(image=...)` from `SO101AgentLoop._call_tool` lets a VLM (e.g. Qwen2.5-VL)
-  act from pixels instead of the text state.
+- **Vision only:** override `_initial_messages` / `_observation` in `SO101VLMAgentLoop` to
+  drop the text state and act from pixels alone.

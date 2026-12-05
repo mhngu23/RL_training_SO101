@@ -61,6 +61,10 @@ def build_model() -> mujoco.MjModel:
     world.add_light(pos=[0, 0, 1.5], dir=[0, 0, -1], type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL)
     world.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[1, 1, 0.05], material="grid")
     world.add_camera(name="front", pos=[0.75, -0.45, 0.55], xyaxes=[0.5, 0.86, 0, -0.4, 0.23, 0.89])
+    # Tighter view of the spawn region, used for the VLM policy's image observations.
+    world.add_camera(
+        name="obs", pos=[0.55, -0.32, 0.42], xyaxes=[0.644, 0.765, 0, -0.494, 0.416, 0.764], fovy=50
+    )
 
     cube = world.add_body(name="cube", pos=[0.25, 0, CUBE_HALF])
     cube.add_freejoint(name="cube_joint")
@@ -398,6 +402,10 @@ class SO101Env:
             self.model.site_pos[self._target_site][:2] = self._target_xy
             self._renderer.update_scene(self.data, camera=camera)
             return self._renderer.render()
+
+    def snapshot(self) -> tuple[np.ndarray, np.ndarray]:
+        """(qpos, target_xy): everything needed to re-render the current scene elsewhere."""
+        return self.data.qpos.copy(), self._target_xy.copy()
 
     def start_recording(self, every: int = 20) -> None:
         """Snapshot the state every `every` physics steps of each skill (plus once after it).
