@@ -42,6 +42,10 @@ def main() -> None:
     p.add_argument("--test-freq", type=int, default=5, help="search-split validation every N steps")
     # The baseline (grpo_qwen2.5-1.5b_1205_1303) ran train_grpo.sh defaults except ACTOR_LR=2e-6.
     p.add_argument("--actor-lr", default="2e-6", help="ACTOR_LR for the short runs; match the baseline")
+    # vLLM's share of each GPU. The baseline's 0.5 is 40 GB on its H100 but 20 GB on an A100, which
+    # leaves too little for the actor: vLLM then fails to wake up after the first update. 0.35 still
+    # holds the KV cache for a full 64x8 rollout batch; it only bounds rollout throughput.
+    p.add_argument("--rollout-gpu-mem", default="0.35", help="ROLLOUT_GPU_MEM_UTIL for the short runs")
     # Default: one run at a time over both GPUs. The baseline config (on an 80 GB H100) does not fit
     # one 40 GB A100; FSDP over two shards the weights and optimizer state, with identical updates.
     p.add_argument("--gpus", default="0,1", help="GPU ids for the short runs")
@@ -80,7 +84,7 @@ def main() -> None:
         writer=ClaudeWriter(instructions, make_backend(args.backend, args.writer_model, "high")),
         analyst=ClaudeAnalyst(make_backend(args.backend, args.analyst_model, "medium")),
         trainer=GrpoTrainer(
-            args.data_dir.resolve(), args.steps, gpu_groups, args.test_freq, overrides, {"ACTOR_LR": args.actor_lr},
+            args.data_dir.resolve(), args.steps, gpu_groups, args.test_freq, overrides, {"ACTOR_LR": args.actor_lr, "ROLLOUT_GPU_MEM_UTIL": args.rollout_gpu_mem},
             wandb=not args.no_wandb,
         ),
         references=refs,
