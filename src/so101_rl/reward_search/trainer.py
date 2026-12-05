@@ -1,7 +1,7 @@
 """Short GRPO runs of candidate reward sets, via the unchanged scripts/train_grpo.sh.
 
-Each run gets one GPU, its own Ray temp dir and a file logger; runs are launched in parallel,
-one per GPU. Validation uses the `search` split, so selection never sees the `val` split.
+Each run gets a GPU group (e.g. "0,1" = one run data-parallel over two GPUs), its own Ray temp
+dir and a file logger; with several groups, runs are launched in parallel, one per group. Validation uses the `search` split, so selection never sees the `val` split.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ class GrpoTrainer:
         self,
         data_dir: Path,
         steps: int,
-        gpus: list[str],
+        gpus: list[str],  # GPU groups, e.g. ["0,1"] or ["0", "1"]
         test_freq: int = 5,
         extra_overrides: list[str] = (),
         extra_env: dict[str, str] | None = None,  # train_grpo.sh knobs, e.g. {"ACTOR_LR": "2e-6"}
@@ -86,7 +86,7 @@ class GrpoTrainer:
             # This checkout's code, even if the venv's editable install points at another worktree.
             "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_DIR / "src"), os.environ.get("PYTHONPATH")])),
             "CUDA_VISIBLE_DEVICES": gpu,
-            "NGPUS": "1",
+            "NGPUS": str(len(gpu.split(","))),
             "SO101_REWARD": str(spec.reward_dir),
             "DATA_DIR": str(self.data_dir),
             # Unique per search: train_grpo.sh resumes the W&B run with the same name.
@@ -104,7 +104,7 @@ class GrpoTrainer:
             f"trainer.test_freq={self.test_freq}",
             "trainer.save_freq=-1",
             # Concurrent runs on one node each need their own Ray cluster; keep the path short (socket limit).
-            f"+ray_kwargs.ray_init._temp_dir=/tmp/ray_{os.environ.get('USER', 'so101')}_{gpu}",
+            f"+ray_kwargs.ray_init._temp_dir=/tmp/ray_{os.environ.get('USER', 'so101')}_{gpu.replace(',', '-')}",
             *self.extra_overrides,
         ]
         log = open(spec.run_dir / "train.log", "w")

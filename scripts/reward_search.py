@@ -9,7 +9,7 @@ Claude is reached through headless Claude Code (`claude -p`, your Claude Code lo
     SO101_REWARD=/scratch/$USER/so101_rl/reward_search/run1/best ACTOR_LR=2e-6 bash scripts/train_grpo.sh
 
 Defaults: 3 rounds; per round and task 4 candidates, pre-screened offline, top 2 trained for 30
-GRPO steps (one run at a time on GPU 0), selection by area under the success curve on the
+GRPO steps (one run at a time, data-parallel over GPUs 0,1), selection by area under the success curve on the
 `search` split. Extra arguments after `--` are passed to train_grpo.sh as Hydra overrides.
 See so101_rl/reward_search/search.py for the loop.
 """
@@ -42,9 +42,10 @@ def main() -> None:
     p.add_argument("--test-freq", type=int, default=5, help="search-split validation every N steps")
     # The baseline (grpo_qwen2.5-1.5b_1205_1303) ran train_grpo.sh defaults except ACTOR_LR=2e-6.
     p.add_argument("--actor-lr", default="2e-6", help="ACTOR_LR for the short runs; match the baseline")
-    # Default: one run at a time. Two concurrent runs (one per GPU) ran out of memory: verl starts
-    # its vLLM server with RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES, so runs can share a GPU.
-    p.add_argument("--gpus", default="0", help="comma-separated; one concurrent short run per GPU")
+    # Default: one run at a time over both GPUs. The baseline config (on an 80 GB H100) does not fit
+    # one 40 GB A100; FSDP over two shards the weights and optimizer state, with identical updates.
+    p.add_argument("--gpus", default="0,1", help="GPU ids for the short runs")
+    p.add_argument("--gpus-per-run", type=int, default=2, help="data-parallel GPUs per run; runs fill the rest in parallel")
     p.add_argument("--ref-seeds", type=int, default=6, help="pre-screen reference episodes per task and group")
     p.add_argument("--backend", choices=["claude-code", "api"], default="claude-code")
     p.add_argument("--no-wandb", action="store_true", help="short runs log to console + metrics.jsonl only")
@@ -59,6 +60,10 @@ def main() -> None:
         p.error(f"{args.data_dir}/search.parquet not found; run: python scripts/make_dataset.py --out {args.data_dir}")
     if args.backend == "api" and not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         p.error("--backend api needs ANTHROPIC_API_KEY in the environment")
+    gpus = args.gpus.split(",")
+    if len(gpus) % args.gpus_per_run:
+        p.error("--gpus must split evenly into --gpus-per-run")
+    gpu_groups = [",".join(gpus[i : i + args.gpus_per_run]) for i in range(0, len(gpus), args.gpus_per_run)]
     tasks = args.tasks.split(",")
     if set(tasks) - set(TASKS):
         p.error(f"unknown tasks; choose from {TASKS}")
@@ -75,7 +80,7 @@ def main() -> None:
         writer=ClaudeWriter(instructions, make_backend(args.backend, args.writer_model, "high")),
         analyst=ClaudeAnalyst(make_backend(args.backend, args.analyst_model, "medium")),
         trainer=GrpoTrainer(
-            args.data_dir.resolve(), args.steps, args.gpus.split(","), args.test_freq, overrides, {"ACTOR_LR": args.actor_lr},
+            args.data_dir.resolve(), args.steps, gpu_groups, args.test_freq, overrides, {"ACTOR_LR": args.actor_lr},
             wandb=not args.no_wandb,
         ),
         references=refs,
