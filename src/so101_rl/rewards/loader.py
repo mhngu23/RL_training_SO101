@@ -20,7 +20,9 @@ _SAFE_BUILTINS = {
     for name in (
         "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "int", "isinstance", "len",
         "list", "map", "max", "min", "pow", "range", "reversed", "round", "set", "sorted", "str", "sum",
-        "tuple", "zip", "ValueError", "TypeError", "KeyError", "ZeroDivisionError", "Exception",
+        "tuple", "zip", "next", "iter", "divmod", "callable",
+        "ValueError", "TypeError", "KeyError", "IndexError", "ZeroDivisionError", "ArithmeticError",
+        "OverflowError", "StopIteration", "Exception",
     )
 }
 
