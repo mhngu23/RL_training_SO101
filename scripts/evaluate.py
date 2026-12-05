@@ -6,6 +6,8 @@
     python scripts/evaluate.py --policy scripted --episodes 64
     # also write mp4s of the first 4 episodes
     python scripts/evaluate.py --model <path> --videos 4 --out outputs/eval
+    # save motor-level traces (joint setpoints per tool call) for real-robot replay
+    python scripts/evaluate.py --model <path> --motor-trace --out outputs/eval
 
 Episodes come from the validation seed range by default, so they never overlap training data.
 Uses the same prompts, tool schemas and env as training, so scores are directly comparable.
@@ -22,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from so101_rl.media import save_episode_video
+from so101_rl.motor_trace import MotorTraceRecorder
 from so101_rl.prompts import MAX_CALLS_PER_TURN, TOOL_SCHEMAS, execute_tool, initial_messages
 from so101_rl.sim.env import TASKS, SO101Env, build_model
 from so101_rl.sim.scripted import run_scripted
@@ -85,18 +88,23 @@ def main() -> None:
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--videos", type=int, default=0, help="save mp4s for this many episodes per task")
     p.add_argument("--out", type=Path, default=Path("outputs/eval"))
+    p.add_argument(
+        "--motor-trace", action="store_true",
+        help="write <out>/motor_traces.jsonl: joint setpoints per tool call (docs/motor_trace_format.md)",
+    )
     args = p.parse_args()
     if args.policy == "llm" and not args.model:
         p.error("--model is required for --policy llm")
 
     model = build_model()
-    envs = []
+    envs, recorders = [], []
     for task in args.tasks.split(","):
         for k in range(args.episodes):
             env = SO101Env(task, seed=args.seed_offset + k, max_actions=args.max_actions, model=model)
             if k < args.videos:
                 env.start_recording()
             envs.append(env)
+            recorders.append(MotorTraceRecorder(env) if args.motor_trace else None)
 
     if args.policy == "scripted":
         convs = [[{"role": "assistant", "content": "\n".join(run_scripted(e))}] for e in envs]
@@ -114,6 +122,13 @@ def main() -> None:
                 outcome = "success" if info["success"] else "fail"
                 path = args.out / "videos" / outcome / f"{env.task}_{env.seed}.mp4"
                 save_episode_video(env, path, " → ".join(env.action_log))
+
+    if args.motor_trace:
+        policy = "scripted" if args.policy == "scripted" else str(args.model)
+        with open(args.out / "motor_traces.jsonl", "w") as f:
+            for rec, conv in zip(recorders, convs):
+                f.write(json.dumps(rec.to_record(policy, conv)) + "\n")
+        print(f"motor traces: {args.out / 'motor_traces.jsonl'}")
 
     print(f"\n{'task':8s} {'n':>4s} {'success':>8s} {'score':>7s} {'actions':>8s} {'invalid':>8s}")
     for task, rows in stats.items():
