@@ -34,9 +34,10 @@ success check stays the referee, so the two kinds of reward are compared on the 
 ```
 
 **Results so far** ([details](#results-preliminary)): with the same GRPO config, the first
-Claude-written reach reward reaches 90% training success at step 7 instead of 11 and doubles mean
-success over the first 10 steps (0.52 vs 0.26). Lift and place are not learned yet with the
-round-1 rewards; the search is still running.
+Claude-written reach reward reaches 90% training success at step 7 instead of 11, doubles mean
+success over the first 10 steps (0.52 vs 0.26) and averages 0.84 vs 0.74 over all 30 steps. Lift
+and place are not learned with the round-1 rewards (0% vs the baseline's 55% / 6% late in the run);
+the search is still running rounds 2–3.
 
 ## Tasks
 
@@ -245,11 +246,15 @@ same `train_grpo.sh` config (`ACTOR_LR=2e-6`, batch 64×8, KL 0.001) and the sam
 episodes in the same order. Metric: success rate of each step's training batch
 (`so101_train/reach/success`), comparable across runs because both draw from the same train split.
 
-| reward | hardware | first step ≥ 50% | first step ≥ 90% | mean, steps 1–10 | mean, steps 1–20 |
-|---|---|---|---|---|---|
-| hand-written `baseline` (`grpo_qwen2.5-1.5b_1205_1303`) | 1× H100 | 9 | 11 | 0.26 | 0.62 |
-| Claude-written, round 1 (`rs_run7_h100_round_1_run_0`) | 1× H100, identical config | **6** | **7** | **0.52** | **0.76** |
-| Claude-written, round 1 (`rs_run5_round_1_run_0`) | 2× A100 + offload | 7 | 8 | 0.47 | 0.73 |
+All three runs below completed the full 30 steps.
+
+| reward | hardware | first step ≥ 50% | first step ≥ 90% | mean, steps 1–10 | mean, steps 1–30 | mean, steps 21–30 |
+|---|---|---|---|---|---|---|
+| hand-written `baseline` (`grpo_qwen2.5-1.5b_1205_1303`) | 1× H100 | 9 | 11 | 0.26 | 0.74 | 1.00 |
+| Claude-written, round 1 (`rs_run7_h100_round_1_run_0`) | 1× H100, identical config | **6** | **7** | **0.52** | **0.84** | 0.99 |
+| Claude-written, round 1 (`rs_run5_round_1_run_0`) | 2× A100 + offload | 7 | 8 | 0.47 | 0.81 | 0.96 |
+
+Both arms end at ~100% reach; the Claude reward gets there about 4 steps (≈35%) sooner.
 
 Per-step reach success, steps 1–12:
 
@@ -266,8 +271,9 @@ The winning reach reward is "success first, with capped penalties for named fail
 (invalid calls, IK shortfall, disturbing the cube, needless grasping, long episodes), written by
 Claude Haiku 5.5 in its first round with no feedback yet.
 
-**Not (yet) better: lift and place.** With the round-1 rewards neither is learned (0% training
-success through step 20, against 55% lift and 6% place for the baseline at steps 21–30). The lift
+**Not (yet) better: lift and place.** With the round-1 rewards neither is learned: 0% training
+success at every one of the 30 steps on both runs, against a baseline that reaches 50% lift at
+step 18 and averages 55% lift and 6% place over steps 21–30. The lift
 reward pays 1.0 only for full success and at most 0.1 for hovering above the cube, with nothing for
 grasping or lifting, so the policy learns to hover and stop: it never grasped once. The baseline
 pays for grasping and lift height. The pre-screen let it through because it only checks expert >
